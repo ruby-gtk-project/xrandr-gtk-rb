@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 DisplayInfo = Data.define(:name, :connected, :modes, :current_mode, :position, :width, :height) do
   def primary? = current_mode&.primary
   def current_resolution = current_mode&.resolution
@@ -14,3 +12,4 @@ ModeInfo = Data.define(:resolution, :refresh_rates, :current, :primary) do
 end
 
 PositionInfo = Data.define(:x, :y)
+

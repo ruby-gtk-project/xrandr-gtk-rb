@@ -1,29 +1,52 @@
-# frozen_string_literal: true
-
 require_relative 'monitor_rect'
 require_relative 'edge_snapper'
 
 class LayoutCanvas
-  attr_reader :widget, :rects
-
   CANVAS_PADDING = 40
 
   def initialize(monitors:, on_change:, on_primary_change:)
     @on_change = on_change
     @on_primary_change = on_primary_change
-    @rects = build_rects(monitors)
+    @rects = monitors.map { |m| build_rect(m) }
     @snapper = EdgeSnapper.new(@rects)
     @dragging = nil
     @snap_guides = { vertical: [], horizontal: [] }
     @current_scale = 1
     @current_offset_x = 0
     @current_offset_y = 0
-    @widget = build
   end
 
-  def configurations
-    @rects.map(&:to_config)
+  def build
+    @build ||= Gtk::Frame.new.tap do |frame|
+      frame.label = "Layout (drag to reposition, right-click for primary)"
+      frame.vexpand = true
+      frame.child = drawing_area
+
+      drawing_area.tap do |da|
+        da.set_size_request(400, 250)
+        da.set_draw_func { |area, cr, w, h| draw(cr, w, h) }
+        da.add_controller(drag_gesture)
+        da.add_controller(click_gesture)
+      end
+
+      drag_gesture.tap do |drag|
+        drag.signal_connect('drag-begin') { |_, x, y| on_drag_begin(x, y) }
+        drag.signal_connect('drag-update') { |_, dx, dy| on_drag_update(dx, dy) }
+        drag.signal_connect('drag-end') { |_, dx, dy| on_drag_end(dx, dy) }
+      end
+
+      click_gesture.tap do |click|
+        click.button = 3
+        click.signal_connect('pressed') { |_, _, x, y| on_right_click(x, y) }
+      end
+    end
   end
+
+  def drawing_area = @drawing_area ||= Gtk::DrawingArea.new
+  def drag_gesture = @drag_gesture ||= Gtk::GestureDrag.new
+  def click_gesture = @click_gesture ||= Gtk::GestureClick.new
+
+  def configurations = @rects.map(&:to_config)
 
   def update_rect(name:, width:, height:)
     rect = @rects.find { |r| r.name == name }
@@ -31,88 +54,55 @@ class LayoutCanvas
 
     rect.width = width
     rect.height = height
-    @drawing_area.queue_draw
+    drawing_area.queue_draw
   end
 
   def set_primary(name)
     @rects.each { |r| r.primary = (r.name == name) }
-    @drawing_area.queue_draw
+    drawing_area.queue_draw
   end
 
-  def primary_name
-    @rects.find(&:primary)&.name
-  end
+  def primary_name = @rects.find(&:primary)&.name
 
   private
 
-  def build_rects(monitors)
-    monitors.map do |m|
-      MonitorRect.new(
-        name: m.name,
-        x: m.position&.x || 0,
-        y: m.position&.y || 0,
-        width: m.width || m.dimensions[0],
-        height: m.height || m.dimensions[1],
-        primary: m.primary?
-      )
-    end
+  def build_rect(monitor)
+    MonitorRect.new(
+      name: monitor.name,
+      x: monitor.position&.x || 0,
+      y: monitor.position&.y || 0,
+      width: monitor.width || monitor.dimensions[0],
+      height: monitor.height || monitor.dimensions[1],
+      primary: monitor.primary?
+    )
   end
 
-  def build
-    frame = Gtk::Frame.new
-    frame.label = "Layout (drag to reposition, right-click for primary)"
-    frame.vexpand = true
-
-    @drawing_area = Gtk::DrawingArea.new
-    @drawing_area.set_size_request(400, 250)
-    @drawing_area.set_draw_func do |area, cr, width, height|
-      draw(area, cr, width, height)
-    end
-
-    drag = Gtk::GestureDrag.new
-    drag.signal_connect('drag-begin') { |_, x, y| on_drag_begin(x, y) }
-    drag.signal_connect('drag-update') { |_, dx, dy| on_drag_update(dx, dy) }
-    drag.signal_connect('drag-end') { |_, dx, dy| on_drag_end(dx, dy) }
-    @drawing_area.add_controller(drag)
-
-    click = Gtk::GestureClick.new
-    click.button = 3
-    click.signal_connect('pressed') { |_, _, x, y| on_right_click(x, y) }
-    @drawing_area.add_controller(click)
-
-    frame.child = @drawing_area
-    frame
-  end
-
-  def draw(_area, cr, width, height)
+  def draw(cr, width, height)
     cr.set_source_rgb(0.15, 0.15, 0.15)
     cr.paint
 
-    scale, offset_x, offset_y = calculate_transform(width, height)
-    @current_scale = scale
-    @current_offset_x = offset_x
-    @current_offset_y = offset_y
+    @current_scale, @current_offset_x, @current_offset_y = calculate_transform(width, height)
 
-    draw_snap_guides(cr, scale, offset_x, offset_y)
-    @rects.each { |rect| draw_monitor(cr, rect, scale, offset_x, offset_y) }
+    draw_snap_guides(cr)
+    @rects.each { |rect| draw_monitor(cr, rect) }
   end
 
-  def draw_snap_guides(cr, scale, offset_x, offset_y)
+  def draw_snap_guides(cr)
     cr.set_source_rgba(0.2, 0.8, 0.2, 0.8)
     cr.set_line_width(2)
     cr.set_dash([5, 5])
 
     @snap_guides[:vertical].each do |x_pos|
-      sx = (x_pos * scale) + offset_x
+      sx = (x_pos * @current_scale) + @current_offset_x
       cr.move_to(sx, 0)
-      cr.line_to(sx, @drawing_area.height)
+      cr.line_to(sx, drawing_area.height)
       cr.stroke
     end
 
     @snap_guides[:horizontal].each do |y_pos|
-      sy = (y_pos * scale) + offset_y
+      sy = (y_pos * @current_scale) + @current_offset_y
       cr.move_to(0, sy)
-      cr.line_to(@drawing_area.width, sy)
+      cr.line_to(drawing_area.width, sy)
       cr.stroke
     end
 
@@ -140,38 +130,44 @@ class LayoutCanvas
     [scale, offset_x, offset_y]
   end
 
-  def draw_monitor(cr, rect, scale, offset_x, offset_y)
-    x = (rect.x * scale) + offset_x
-    y = (rect.y * scale) + offset_y
-    w = rect.width * scale
-    h = rect.height * scale
+  def draw_monitor(cr, rect)
+    x = (rect.x * @current_scale) + @current_offset_x
+    y = (rect.y * @current_scale) + @current_offset_y
+    w = rect.width * @current_scale
+    h = rect.height * @current_scale
 
-    is_dragging = rect == @dragging
+    draw_monitor_fill(cr, rect, x, y, w, h)
+    draw_monitor_border(cr, rect, x, y, w, h)
+    draw_monitor_labels(cr, rect, x, y, w, h)
+  end
 
+  def draw_monitor_fill(cr, rect, x, y, w, h)
     h_color, s, l = rect.color
-    l = l + 0.1 if is_dragging
+    l += 0.1 if rect == @dragging
     r, g, b = hsl_to_rgb(h_color, s, l)
 
     cr.set_source_rgb(r, g, b)
     cr.rectangle(x, y, w, h)
     cr.fill
+  end
 
+  def draw_monitor_border(cr, rect, x, y, w, h)
     cr.set_source_rgb(1, 1, 1)
     cr.rectangle(x, y, w, h)
     cr.set_line_width(rect.primary ? 3 : 1)
     cr.stroke
+  end
 
+  def draw_monitor_labels(cr, rect, x, y, w, h)
     cr.set_source_rgb(1, 1, 1)
     cr.select_font_face("Sans", Cairo::FontSlant::NORMAL, Cairo::FontWeight::BOLD)
-    cr.set_font_size(14)
 
-    text = rect.name
-    extents = cr.text_extents(text)
+    cr.set_font_size(14)
+    extents = cr.text_extents(rect.name)
     tx = x + (w - extents.width) / 2
     ty = y + (h + extents.height) / 2
-
     cr.move_to(tx, ty)
-    cr.show_text(text)
+    cr.show_text(rect.name)
 
     cr.set_font_size(10)
     pos_text = "#{rect.width}x#{rect.height}+#{rect.x}+#{rect.y}"
@@ -223,7 +219,7 @@ class LayoutCanvas
     @snap_guides = @snapper.find_snap_guides(@dragging)
     @snapper.snap(@dragging)
 
-    @drawing_area.queue_draw
+    drawing_area.queue_draw
   end
 
   def on_drag_end(_dx, _dy)
@@ -233,7 +229,7 @@ class LayoutCanvas
     normalize_positions
     @snap_guides = { vertical: [], horizontal: [] }
     @dragging = nil
-    @drawing_area.queue_draw
+    drawing_area.queue_draw
     @on_change.call
   end
 
@@ -252,7 +248,7 @@ class LayoutCanvas
       if rect.contains?(x, y, scale: @current_scale, offset_x: @current_offset_x, offset_y: @current_offset_y)
         @rects.each { |r| r.primary = false }
         rect.primary = true
-        @drawing_area.queue_draw
+        drawing_area.queue_draw
         @on_change.call
         @on_primary_change.call(rect.name)
         break

@@ -1,126 +1,190 @@
-# frozen_string_literal: true
-
 require 'gtk4'
 
-require_relative 'repository'
+require_relative 'monitor_repository'
 require_relative 'layout_canvas'
 require_relative 'monitor_card'
 
-class MonitorManagerApp
-  def initialize
-    @repository = MonitorRepository.new
-    @app = Gtk::Application.new('com.example.monitors', :default_flags)
-    @app.signal_connect('activate') { |app| activate(app) }
+class Xrandr
+  def build
+    app.tap do
+      app.signal_connect('activate') do
+        app.add_window(window)
+        refresh
+        window.present
+      end
+    end
   end
 
-  def run = @app.run
+  def refresh
+    @monitors = nil
+    @canvas = nil
+    @cards = nil
+    @scrolled_window = nil
+    @main_box = nil
+    @primary_row = nil
+    @primary_label = nil
+    @primary_combo = nil
+    @settings_label = nil
+    @info_label = nil
+    @button_row = nil
+    @refresh_button = nil
+    @apply_button = nil
 
-  private
+    window.tap do |win|
+      win.title = 'Monitor Manager'
+      win.set_default_size(700, 600)
+      win.child = scrolled_window
+    end
 
-  def activate(app)
-    @window = Gtk::ApplicationWindow.new(app)
-    @window.title = 'Monitor Manager'
-    @window.set_default_size(700, 600)
+    scrolled_window.tap do |sw|
+      sw.hscrollbar_policy = :never
+      sw.vscrollbar_policy = :automatic
+      sw.child = main_box
+    end
 
-    @window.child = build_content
-    @window.present
+    main_box.tap do |box|
+      box.orientation = :vertical
+      box.spacing = 12
+      box.margin_top = 16
+      box.margin_bottom = 16
+      box.margin_start = 16
+      box.margin_end = 16
+
+      box.append(canvas.build)
+      box.append(Gtk::Separator.new(:horizontal))
+      box.append(primary_row)
+      box.append(settings_label)
+
+      cards.each { |card| box.append(card.build) }
+
+      box.append(Gtk::Separator.new(:horizontal))
+      box.append(info_label)
+      box.append(button_row)
+    end
+
+    primary_row.tap do |row|
+      row.spacing = 12
+      row.margin_top = 8
+
+      row.append(primary_label)
+      row.append(primary_combo)
+
+      primary_label.tap do |l|
+        l.label = "Primary Display:"
+        l.xalign = 0
+      end
+
+      primary_combo.tap do |c|
+        c.model = Gtk::StringList.new(monitor_names)
+        c.selected = monitor_names.index(current_primary_name) || 0
+        c.signal_connect('notify::selected') do
+          name = monitor_names[c.selected]
+          canvas.set_primary(name)
+          update_info
+        end
+      end
+    end
+
+    settings_label.tap do |l|
+      l.markup = "<b>Display Settings</b>"
+      l.xalign = 0
+      l.margin_top = 8
+    end
+
+    info_label.tap do |l|
+      l.xalign = 0
+      l.wrap = true
+      l.selectable = true
+    end
+
+    button_row.tap do |row|
+      row.margin_top = 12
+      row.halign = :end
+
+      row.append(refresh_button)
+      row.append(apply_button)
+
+      refresh_button.tap do |btn|
+        btn.label = 'Refresh'
+        btn.signal_connect('clicked') { refresh }
+      end
+
+      apply_button.tap do |btn|
+        btn.label = 'Apply'
+        btn.add_css_class('suggested-action')
+        btn.signal_connect('clicked') { apply_configuration }
+      end
+    end
+
+    update_info
   end
 
-  def build_content
-    scroll = Gtk::ScrolledWindow.new
-    scroll.hscrollbar_policy = :never
-    scroll.vscrollbar_policy = :automatic
+  def app = @app ||= Gtk::Application.new('com.example.monitors', :default_flags)
+  def window = @window ||= Gtk::ApplicationWindow.new(app)
+  def scrolled_window = @scrolled_window ||= Gtk::ScrolledWindow.new
+  def main_box = @main_box ||= Gtk::Box.new(:vertical, 0)
+  def primary_row = @primary_row ||= Gtk::Box.new(:horizontal, 0)
+  def primary_label = @primary_label ||= Gtk::Label.new
+  def primary_combo = @primary_combo ||= Gtk::DropDown.new
+  def settings_label = @settings_label ||= Gtk::Label.new
+  def info_label = @info_label ||= Gtk::Label.new
+  def button_row = @button_row ||= Gtk::Box.new(:horizontal, 8)
+  def refresh_button = @refresh_button ||= Gtk::Button.new
+  def apply_button = @apply_button ||= Gtk::Button.new
 
-    box = Gtk::Box.new(:vertical, 12)
-    box.margin_top = 16
-    box.margin_bottom = 16
-    box.margin_start = 16
-    box.margin_end = 16
+  def repository = @repository ||= MonitorRepository.new
 
-    @monitors = @repository.connected
+  def monitors
+    @monitors ||= repository.connected
+  end
 
-    @canvas = LayoutCanvas.new(
-      monitors: @monitors,
+  def monitor_names = monitors.map(&:name)
+
+  def current_primary_name
+    monitors.find(&:primary?)&.name || monitor_names.first
+  end
+
+  def canvas
+    @canvas ||= LayoutCanvas.new(
+      monitors: monitors,
       on_change: -> { update_info },
       on_primary_change: ->(name) { sync_primary_dropdown(name) }
     )
-    box.append(@canvas.widget)
-
-    box.append(Gtk::Separator.new(:horizontal))
-
-    box.append(primary_row)
-
-    settings_label = Gtk::Label.new
-    settings_label.markup = "<b>Display Settings</b>"
-    settings_label.xalign = 0
-    settings_label.margin_top = 8
-    box.append(settings_label)
-
-    @cards = @monitors.map do |monitor|
-      card = MonitorCard.new(monitor: monitor, canvas: @canvas, on_change: -> { update_info })
-      box.append(card.widget)
-      card
-    end
-
-    box.append(Gtk::Separator.new(:horizontal))
-
-    @info_label = Gtk::Label.new
-    @info_label.xalign = 0
-    @info_label.wrap = true
-    @info_label.selectable = true
-    update_info
-
-    box.append(@info_label)
-    box.append(button_row)
-
-    scroll.child = box
-    scroll
   end
 
-  def primary_row
-    row = Gtk::Box.new(:horizontal, 12)
-    row.margin_top = 8
-
-    label = Gtk::Label.new("Primary Display:")
-    label.xalign = 0
-
-    @monitor_names = @monitors.map(&:name)
-    model = Gtk::StringList.new(@monitor_names)
-    @primary_combo = Gtk::DropDown.new(model, nil)
-
-    current_primary = @monitors.find(&:primary?)&.name || @monitor_names.first
-    @primary_combo.selected = @monitor_names.index(current_primary) || 0
-
-    @primary_combo.signal_connect('notify::selected') do
-      name = @monitor_names[@primary_combo.selected]
-      @canvas.set_primary(name)
-      update_info
+  def cards
+    @cards ||= monitors.map do |monitor|
+      MonitorCard.new(
+        monitor: monitor,
+        canvas: canvas,
+        on_change: -> { update_info }
+      )
     end
+  end
 
-    row.append(label)
-    row.append(@primary_combo)
-    row
+  def load_monitors
+    @monitors = nil
+    @canvas = nil
+    @cards = nil
   end
 
   def sync_primary_dropdown(name)
-    idx = @monitor_names.index(name)
-    @primary_combo.selected = idx if idx
+    idx = monitor_names.index(name)
+    primary_combo.selected = idx if idx
   end
 
   def update_info
-    configs = build_configurations
-    cmd = build_command(configs)
-
-    @info_label.markup = "<b>Command:</b>\n<tt>#{cmd}</tt>"
+    cmd = build_command(build_configurations)
+    info_label.markup = "<b>Command:</b>\n<tt>#{cmd}</tt>"
   end
 
   def build_configurations
-    canvas_configs = @canvas.configurations
+    canvas_configs = canvas.configurations
 
-    @cards.map do |card|
-      canvas_cfg = canvas_configs.find { |c| c[:name] == card.monitor.name }
+    cards.map do |card|
+      canvas_cfg = canvas_configs.find { |c| c[:name] == card.instance_variable_get(:@monitor).name }
       {
-        name: card.monitor.name,
+        name: card.instance_variable_get(:@monitor).name,
         resolution: card.selected_resolution,
         refresh: card.selected_refresh,
         x: canvas_cfg[:x],
@@ -141,29 +205,7 @@ class MonitorManagerApp
     end.join(' ')
   end
 
-  def button_row
-    row = Gtk::Box.new(:horizontal, 8)
-    row.margin_top = 12
-    row.halign = :end
-
-    refresh_btn = Gtk::Button.new(label: 'Refresh')
-    refresh_btn.signal_connect('clicked') { refresh }
-
-    apply_btn = Gtk::Button.new(label: 'Apply')
-    apply_btn.add_css_class('suggested-action')
-    apply_btn.signal_connect('clicked') { apply_configuration }
-
-    row.append(refresh_btn)
-    row.append(apply_btn)
-    row
-  end
-
-  def refresh
-    @window.child = build_content
-  end
-
   def apply_configuration
-    @repository.apply(build_configurations)
-    refresh
+    repository.apply(build_configurations)
   end
 end

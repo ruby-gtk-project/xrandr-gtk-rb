@@ -1,5 +1,3 @@
-# frozen_string_literal: true
-
 class EdgeSnapper
   SNAP_THRESHOLD = 50
 
@@ -18,99 +16,81 @@ class EdgeSnapper
   end
 
   def find_snap_guides(rect)
-    guides = { vertical: [], horizontal: [] }
-
-    other_rects.call(rect).each do |other|
-      guides[:vertical].concat(vertical_snap_guides(rect, other))
-      guides[:horizontal].concat(horizontal_snap_guides(rect, other))
+    { vertical: [], horizontal: [] }.tap do |guides|
+      other_rects(rect).each do |other|
+        guides[:vertical].concat(vertical_snap_guides(rect, other))
+        guides[:horizontal].concat(horizontal_snap_guides(rect, other))
+      end
     end
-
-    guides
   end
 
   private
 
-  def other_rects = ->(rect) { @rects.reject { |r| r == rect } }
+  def other_rects(rect) = @rects.reject { |r| r == rect }
 
   def find_horizontal_snap(rect)
     candidates = []
 
-    other_rects.call(rect).each do |other|
+    other_rects(rect).each do |other|
       next unless vertical_overlap?(rect, other)
 
-      diff = (rect.x - other.right).abs
-      candidates << { pos: other.right, diff: diff } if diff < SNAP_THRESHOLD
-
-      diff = (rect.right - other.x).abs
-      candidates << { pos: other.x - rect.width, diff: diff } if diff < SNAP_THRESHOLD
-
-      diff = (rect.x - other.x).abs
-      candidates << { pos: other.x, diff: diff } if diff < SNAP_THRESHOLD
-
-      diff = (rect.right - other.right).abs
-      candidates << { pos: other.right - rect.width, diff: diff } if diff < SNAP_THRESHOLD
+      try_snap(candidates, rect.x, other.right)
+      try_snap(candidates, rect.right, other.x) { |pos| pos - rect.width }
+      try_snap(candidates, rect.x, other.x)
+      try_snap(candidates, rect.right, other.right) { |pos| pos - rect.width }
     end
 
-    candidates << { pos: 0, diff: rect.x.abs } if rect.x.abs < SNAP_THRESHOLD
-
+    try_snap(candidates, rect.x, 0)
     candidates.min_by { |c| c[:diff] }&.dig(:pos)
   end
 
   def find_vertical_snap(rect)
     candidates = []
 
-    other_rects.call(rect).each do |other|
+    other_rects(rect).each do |other|
       next unless horizontal_overlap?(rect, other)
 
-      diff = (rect.y - other.bottom).abs
-      candidates << { pos: other.bottom, diff: diff } if diff < SNAP_THRESHOLD
-
-      diff = (rect.bottom - other.y).abs
-      candidates << { pos: other.y - rect.height, diff: diff } if diff < SNAP_THRESHOLD
-
-      diff = (rect.y - other.y).abs
-      candidates << { pos: other.y, diff: diff } if diff < SNAP_THRESHOLD
-
-      diff = (rect.bottom - other.bottom).abs
-      candidates << { pos: other.bottom - rect.height, diff: diff } if diff < SNAP_THRESHOLD
+      try_snap(candidates, rect.y, other.bottom)
+      try_snap(candidates, rect.bottom, other.y) { |pos| pos - rect.height }
+      try_snap(candidates, rect.y, other.y)
+      try_snap(candidates, rect.bottom, other.bottom) { |pos| pos - rect.height }
     end
 
-    candidates << { pos: 0, diff: rect.y.abs } if rect.y.abs < SNAP_THRESHOLD
-
+    try_snap(candidates, rect.y, 0)
     candidates.min_by { |c| c[:diff] }&.dig(:pos)
   end
 
+  def try_snap(candidates, from, to)
+    diff = (from - to).abs
+    return unless diff < SNAP_THRESHOLD
+
+    pos = block_given? ? yield(to) : to
+    candidates << { pos: pos, diff: diff }
+  end
+
   def vertical_overlap?(a, b)
-    overlap_threshold = SNAP_THRESHOLD
-    a.bottom + overlap_threshold > b.y && a.y - overlap_threshold < b.bottom
+    a.bottom + SNAP_THRESHOLD > b.y && a.y - SNAP_THRESHOLD < b.bottom
   end
 
   def horizontal_overlap?(a, b)
-    overlap_threshold = SNAP_THRESHOLD
-    a.right + overlap_threshold > b.x && a.x - overlap_threshold < b.right
+    a.right + SNAP_THRESHOLD > b.x && a.x - SNAP_THRESHOLD < b.right
   end
 
   def vertical_snap_guides(rect, other)
-    guides = []
-    threshold = SNAP_THRESHOLD
-
-    guides << other.right if (rect.x - other.right).abs < threshold
-    guides << other.x if (rect.right - other.x).abs < threshold
-    guides << other.x if (rect.x - other.x).abs < threshold
-    guides << other.right if (rect.right - other.right).abs < threshold
-
-    guides.uniq
+    [].tap do |guides|
+      guides << other.right if (rect.x - other.right).abs < SNAP_THRESHOLD
+      guides << other.x if (rect.right - other.x).abs < SNAP_THRESHOLD
+      guides << other.x if (rect.x - other.x).abs < SNAP_THRESHOLD
+      guides << other.right if (rect.right - other.right).abs < SNAP_THRESHOLD
+    end.uniq
   end
 
   def horizontal_snap_guides(rect, other)
-    guides = []
-    threshold = SNAP_THRESHOLD
-
-    guides << other.bottom if (rect.y - other.bottom).abs < threshold
-    guides << other.y if (rect.bottom - other.y).abs < threshold
-    guides << other.y if (rect.y - other.y).abs < threshold
-    guides << other.bottom if (rect.bottom - other.bottom).abs < threshold
-
-    guides.uniq
+    [].tap do |guides|
+      guides << other.bottom if (rect.y - other.bottom).abs < SNAP_THRESHOLD
+      guides << other.y if (rect.bottom - other.y).abs < SNAP_THRESHOLD
+      guides << other.y if (rect.y - other.y).abs < SNAP_THRESHOLD
+      guides << other.bottom if (rect.bottom - other.bottom).abs < SNAP_THRESHOLD
+    end.uniq
   end
 end

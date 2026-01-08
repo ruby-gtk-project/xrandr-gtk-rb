@@ -1,6 +1,4 @@
-# frozen_string_literal: true
-
-require_relative 'parser'
+require_relative 'xrandr_parser'
 
 class MonitorRepository
   def initialize(parser: XrandrParser.new)
@@ -11,7 +9,15 @@ class MonitorRepository
   def connected = all.select(&:connected)
 
   def apply(configurations)
-    cmd = "xrandr " + configurations.map do |cfg|
+    cmd = build_command(configurations)
+    puts "Executing: #{cmd}"
+    system(cmd)
+  end
+
+  private
+
+  def build_command(configurations)
+    "xrandr " + configurations.map do |cfg|
       parts = ["--output #{cfg[:name]}"]
       parts << "--mode #{cfg[:resolution]}" if cfg[:resolution]
       parts << "--rate #{cfg[:refresh]}" if cfg[:refresh]
@@ -19,8 +25,5 @@ class MonitorRepository
       parts << "--primary" if cfg[:primary]
       parts.join(' ')
     end.join(' ')
-
-    puts "Executing: #{cmd}"
-    system(cmd)
   end
 end
